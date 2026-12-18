@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.1.0
+// @version      1.2.0
 // @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
@@ -53,92 +53,173 @@
     style.id = 'swcs-styles';
     style.textContent = `
       #swcs-bar {
+        margin: 0 0 10px 0;
+        padding: 0;
+        background: rgba(0, 0, 0, 0.25);
+        border: 1px solid rgba(103, 193, 245, 0.14);
+        border-radius: 2px;
+        font-family: inherit;
+        color: #8f98a0;
+      }
+      #swcs-header {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
+        justify-content: space-between;
         gap: 8px;
-        padding: 10px 12px;
-        margin: 8px 0 12px 0;
-        background: rgba(0, 0, 0, 0.35);
-        border: 1px solid #2a475e;
-        border-radius: 3px;
-        font-family: Arial, Helvetica, sans-serif;
-        font-size: 13px;
-        color: #c6d4df;
-      }
-      #swcs-bar input[type="text"] {
-        flex: 1 1 220px;
-        min-width: 180px;
         padding: 6px 10px;
-        background: #1b2838;
-        border: 1px solid #3d5a73;
-        border-radius: 2px;
-        color: #ffffff;
+        background: rgba(22, 32, 45, 0.65);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.45);
         font-size: 13px;
-        outline: none;
       }
-      #swcs-bar input[type="text"]:focus {
-        border-color: #66c0f4;
+      #swcs-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #8f98a0;
+        font-weight: normal;
       }
-      #swcs-bar button {
-        padding: 6px 12px;
-        border: none;
-        border-radius: 2px;
-        cursor: pointer;
-        font-size: 12px;
-        font-weight: 600;
-        transition: background 0.15s ease;
-      }
-      #swcs-load-btn {
-        background: linear-gradient(90deg, #47bfff 0%, #1a44c2 100%);
-        color: #ffffff;
-      }
-      #swcs-load-btn:hover:not(:disabled) {
-        filter: brightness(1.12);
-      }
-      #swcs-load-btn:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-      #swcs-stop-btn {
-        background: #a33333;
-        color: #ffffff;
-        display: none;
-      }
-      #swcs-stop-btn:hover {
-        background: #c23f3f;
-      }
-      #swcs-clear-btn, #swcs-show-more-btn {
-        background: #2a475e;
-        color: #c6d4df;
-      }
-      #swcs-clear-btn:hover, #swcs-show-more-btn:hover {
-        background: #3d6382;
-        color: #ffffff;
+      #swcs-title img, #swcs-title svg {
+        width: 16px;
+        height: 16px;
+        opacity: 0.85;
+        vertical-align: middle;
+        flex-shrink: 0;
       }
       #swcs-author-toggle {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         font-size: 12px;
         color: #8f98a0;
         cursor: pointer;
         user-select: none;
+        margin-left: 8px;
+      }
+      #swcs-author-toggle:hover {
+        color: #c6d4df;
+      }
+      #swcs-author-only {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        background: rgba(0, 0, 0, 0.55);
+        border: 1px solid #3c4b5c;
+        border-radius: 1px;
+        cursor: pointer;
+        display: inline-grid;
+        place-content: center;
+        flex-shrink: 0;
+      }
+      #swcs-author-only:hover {
+        border-color: #67c1f5;
+      }
+      #swcs-author-only:checked::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        background: #67c1f5;
+        clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+      }
+      #swcs-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 10px;
+      }
+      #swcs-search-wrap {
+        flex: 1 1 220px;
+        min-width: 180px;
+        background: rgba(0, 0, 0, 0.65);
+        border: 1px solid #000000;
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 1px 2px rgba(0, 0, 0, 0.6);
+        border-radius: 3px;
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+      }
+      #swcs-search-wrap:focus-within {
+        border-color: #417a9b;
+      }
+      #swcs-search {
+        width: 100%;
+        height: 26px;
+        background: transparent;
+        border: none;
+        color: #c6d4df;
+        font-family: inherit;
+        font-size: 13px;
+        outline: none;
+      }
+      #swcs-search::placeholder {
+        color: #6a7b8c;
+        font-style: italic;
+      }
+      #swcs-bar .swcs-btn {
+        display: inline-block;
+        padding: 0 10px;
+        height: 26px;
+        line-height: 26px;
+        border: 1px solid rgba(103, 193, 245, 0.25);
+        border-radius: 2px;
+        background: rgba(103, 193, 245, 0.14);
+        color: #67c1f5;
+        font-family: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      #swcs-bar .swcs-btn:hover:not(:disabled) {
+        background: rgba(103, 193, 245, 0.28);
+        color: #ffffff;
+        border-color: rgba(103, 193, 245, 0.45);
+      }
+      #swcs-bar .swcs-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      #swcs-bar .swcs-btn-secondary {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.12);
+        color: #c6d4df;
+      }
+      #swcs-bar .swcs-btn-secondary:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.16);
+        color: #ffffff;
+        border-color: rgba(255, 255, 255, 0.25);
+      }
+      #swcs-bar .swcs-btn-stop {
+        display: none;
+        background: rgba(163, 51, 51, 0.28);
+        border-color: rgba(196, 77, 77, 0.45);
+        color: #f0b3b3;
+      }
+      #swcs-bar .swcs-btn-stop:hover {
+        background: rgba(196, 77, 77, 0.45);
+        color: #ffffff;
       }
       #swcs-status {
-        width: 100%;
         font-size: 12px;
-        color: #66c0f4;
+        color: #8f98a0;
+      }
+      #swcs-status b {
+        color: #c6d4df;
+        font-weight: normal;
       }
       #swcs-show-more-wrap {
         text-align: center;
-        margin: 10px 0;
+        margin: 8px 0 12px 0;
       }
       mark.swcs-hl {
-        background: #f5c542;
-        color: #111111;
+        background: rgba(103, 193, 245, 0.35);
+        color: #ffffff;
         padding: 0 2px;
         border-radius: 2px;
+        border-bottom: 1px solid #67c1f5;
       }
     `;
     document.head.appendChild(style);
@@ -251,17 +332,32 @@
 
     injectStyles();
 
+    const nativeIcon = info.threadEl.querySelector('.commentthread_header img, .commentthread_count img');
+    const iconHtml = nativeIcon
+      ? nativeIcon.outerHTML
+      : `<svg viewBox="0 0 16 16" fill="#8f98a0" aria-hidden="true"><path d="M2 2h12v9H6l-4 3V2z"/></svg>`;
+
     const bar = document.createElement('div');
     bar.id = 'swcs-bar';
     bar.innerHTML = `
-      <button id="swcs-load-btn" type="button">Load All Comments${info.totalCount ? ` (${info.totalCount.toLocaleString()})` : ''}</button>
-      <button id="swcs-stop-btn" type="button">Stop</button>
-      <input id="swcs-search" type="text" placeholder="Search loaded comments (keyword, error, mod name, author)..." />
-      <label id="swcs-author-toggle" title="Only show comments marked as [author]">
-        <input id="swcs-author-only" type="checkbox" /> Author only
-      </label>
-      <button id="swcs-clear-btn" type="button">Clear</button>
-      <div id="swcs-status">Ready. Click "Load All Comments" to fetch all pages, or search currently visible comments.</div>
+      <div id="swcs-header">
+        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+          <span id="swcs-title">${iconHtml}<span>Search comments</span></span>
+          <label id="swcs-author-toggle" title="Only show comments marked as [author]">
+            <input id="swcs-author-only" type="checkbox" />
+            <span>Author only</span>
+          </label>
+        </div>
+        <div id="swcs-status">Ready</div>
+      </div>
+      <div id="swcs-controls">
+        <button id="swcs-load-btn" class="swcs-btn" type="button">Load all${info.totalCount ? ` (${info.totalCount.toLocaleString()})` : ''}</button>
+        <button id="swcs-stop-btn" class="swcs-btn swcs-btn-stop" type="button">Stop</button>
+        <div id="swcs-search-wrap">
+          <input id="swcs-search" type="text" placeholder="Search loaded comments..." />
+        </div>
+        <button id="swcs-clear-btn" class="swcs-btn swcs-btn-secondary" type="button">Clear</button>
+      </div>
     `;
 
     info.postsContainer.parentNode.insertBefore(bar, info.postsContainer);
@@ -311,6 +407,7 @@
         wrap.id = 'swcs-show-more-wrap';
         const btn = document.createElement('button');
         btn.id = 'swcs-show-more-btn';
+        btn.className = 'swcs-btn swcs-btn-secondary';
         btn.type = 'button';
         btn.textContent = `Show more (${slice.length.toLocaleString()} / ${matches.length.toLocaleString()} shown)`;
         btn.addEventListener('click', () => {
