@@ -1,15 +1,18 @@
-# Agent Instructions — SteamWorkshopCommentSearch
+# Repository Instructions — SteamWorkshopCommentSearch
 
-## Release & Sync Workflow (GitHub → GreasyFork)
+## Release Workflow (GitHub + Manual GreasyFork Updates)
 - **GitHub repo:** `https://github.com/DeonHolo/SteamWorkshopCommentSearch` (default branch: `main`)
 - **Script file:** `steam-workshop-comment-search.user.js`
 - **GreasyFork page:** `https://greasyfork.org/en/scripts/611603-steam-workshop-comment-search`
-- **GreasyFork Source Sync:** Enabled (**Automatic**) pointing to:
-  `https://raw.githubusercontent.com/DeonHolo/SteamWorkshopCommentSearch/main/steam-workshop-comment-search.user.js`
+- **Source Sync:** **Disabled** on purpose. Do **not** enable GreasyFork Source Sync (it writes `Imported from URL` in History instead of real changelog notes).
 
 ### How to publish an update
-1. Edit `steam-workshop-comment-search.user.js` and **bump `@version`** (semver, e.g. `1.1.0` → `1.1.1` or `1.2.0`). GreasyFork will not publish a new version unless `@version` increases.
+1. Edit `steam-workshop-comment-search.user.js` and bump `@version` (only bump for public releases). Preserve the public filename, `@name`, `@namespace`, and identity.
 2. Update `README.md` if user-facing features or install instructions changed.
-3. Commit and push to `origin main`.
-4. **GreasyFork sync:** GreasyFork automatically polls and pulls the new version from `raw.githubusercontent.com` (or click **Update and sync now** on the GreasyFork **Admin** tab to sync immediately).
-5. **Changelog / History note:** GreasyFork's automatic Source Sync creates a new version entry with a **blank** changelog description (it does **not** import git commit messages). If a readable History entry is needed, keep it as a single short plain sentence (matching the author's style on other GreasyFork scripts, e.g. `Fetch comments in parallel and resume after stopping.`) and add/post it on GreasyFork's version update page.
+3. Commit and push to `origin main` (do not publish or push unless the user requests it).
+4. Post the update manually on GreasyFork (`Post a new version`) by pasting the updated `steam-workshop-comment-search.user.js` code and entering the changelog note in the History/changelog box.
+
+### Public Changelog & GreasyFork History Style
+- Public changelogs use **version-only headings with no dates**.
+- Describe **user-visible changes since the previous public release**; omit internal iterations and already-public features.
+- Keep GreasyFork History entries as short, direct plain sentences with no bullet prefixes or labels (e.g., `Fetch comments in parallel, render matches in batches of 500, and resume from where you left off after stopping.`).
