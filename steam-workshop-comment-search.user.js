@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.1.0
+// @version      1.2.0
 // @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
@@ -275,6 +275,8 @@
 
     let abortController = null;
     let indexedComments = parseCommentsHtml(info.postsContainer.innerHTML);
+    const batches = new Map();
+    let knownTotal = info.totalCount || 0;
     let allLoaded = false;
     let renderLimit = MAX_RENDERED_RESULTS;
 
@@ -358,13 +360,21 @@
       loadBtn.disabled = true;
       stopBtn.style.display = 'inline-block';
 
-      let total = info.totalCount || 0;
+      if (allLoaded) {
+        batches.clear();
+        allLoaded = false;
+      }
+
       let concurrency = MAX_CONCURRENCY;
-      const batches = new Map();
-      let fetchedCount = 0;
 
       const onRateLimit = () => {
         if (concurrency > 1) concurrency = Math.max(1, concurrency - 1);
+      };
+
+      const countFetched = () => {
+        let sum = 0;
+        for (const arr of batches.values()) sum += arr.length;
+        return sum;
       };
 
       const rebuildIndex = () => {
@@ -382,22 +392,24 @@
       };
 
       try {
-        // Fetch first batch to confirm exact total_count
-        statusEl.textContent = `Fetching comments 1–${BATCH_SIZE}${total ? ` of ${total.toLocaleString()}` : ''}...`;
-        const firstData = await fetchBatch(info.endpoint, 0, BATCH_SIZE, abortController.signal, onRateLimit);
-        if (firstData.total_count) total = parseInt(firstData.total_count, 10) || total;
-        const firstItems = firstData.comments_html ? parseCommentsHtml(firstData.comments_html) : [];
-        batches.set(0, firstItems);
-        fetchedCount += firstItems.length;
+        // Fetch batch 0 first if not already cached, to confirm exact total_count
+        let stopEarly = false;
+        if (!batches.has(0)) {
+          statusEl.textContent = `Fetching comments 1–${BATCH_SIZE}${knownTotal ? ` of ${knownTotal.toLocaleString()}` : ''}...`;
+          const firstData = await fetchBatch(info.endpoint, 0, BATCH_SIZE, abortController.signal, onRateLimit);
+          if (firstData.total_count) knownTotal = parseInt(firstData.total_count, 10) || knownTotal;
+          const firstItems = firstData.comments_html ? parseCommentsHtml(firstData.comments_html) : [];
+          batches.set(0, firstItems);
+          stopEarly = firstItems.length < BATCH_SIZE;
+        }
 
-        // Queue remaining offsets
+        // Queue only missing offsets (resumes cleanly after Stop)
         const offsets = [];
-        for (let start = BATCH_SIZE; start < total; start += BATCH_SIZE) {
-          offsets.push(start);
+        for (let start = BATCH_SIZE; start < knownTotal; start += BATCH_SIZE) {
+          if (!batches.has(start)) offsets.push(start);
         }
 
         let cursor = 0;
-        let stopEarly = firstItems.length < BATCH_SIZE;
 
         async function worker() {
           while (!stopEarly && cursor < offsets.length && !abortController.signal.aborted) {
@@ -413,8 +425,8 @@
               break;
             }
             batches.set(start, items);
-            fetchedCount += items.length;
-            statusEl.textContent = `Loaded ${Math.min(fetchedCount, total).toLocaleString()} of ${total.toLocaleString()} comments (${concurrency}x parallel)...`;
+            const loadedSoFar = countFetched();
+            statusEl.textContent = `Loaded ${Math.min(loadedSoFar, knownTotal).toLocaleString()} of ${knownTotal.toLocaleString()} comments (${concurrency}x parallel)...`;
             if (REQUEST_DELAY_MS > 0) await sleep(REQUEST_DELAY_MS);
           }
         }
@@ -427,15 +439,20 @@
 
         rebuildIndex();
         allLoaded = true;
+        loadBtn.textContent = `Reload All Comments (${indexedComments.length.toLocaleString()})`;
         renderLimit = MAX_RENDERED_RESULTS;
         renderMatches();
       } catch (err) {
         rebuildIndex();
+        const loadedSoFar = indexedComments.length;
+        if (knownTotal && loadedSoFar < knownTotal) {
+          loadBtn.textContent = `Resume Loading (${loadedSoFar.toLocaleString()} / ${knownTotal.toLocaleString()})`;
+        }
         if (err.name === 'AbortError') {
-          statusEl.textContent = `Stopped. Indexed ${indexedComments.length.toLocaleString()} comments so far.`;
+          statusEl.textContent = `Stopped. Indexed ${loadedSoFar.toLocaleString()} comments so far (click Resume to continue).`;
           renderMatches();
         } else {
-          statusEl.textContent = `Error: ${err.message} (${indexedComments.length.toLocaleString()} indexed so far).`;
+          statusEl.textContent = `Error: ${err.message} (${loadedSoFar.toLocaleString()} indexed so far — click Resume to continue).`;
           renderMatches();
         }
       } finally {
