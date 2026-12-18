@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.2.0
+// @version      1.1.0
 // @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
