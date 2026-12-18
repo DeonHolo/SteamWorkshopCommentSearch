@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.2.1
+// @version      1.3.0
 // @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
@@ -21,6 +21,99 @@
   const REQUEST_DELAY_MS = 100;
   const MAX_RETRIES = 4;
   const MAX_RENDERED_RESULTS = 500;
+  const CACHE_DB_NAME = 'swcs_comment_cache_v1';
+  const CACHE_STORE_NAME = 'threads';
+  const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const CACHE_MAX_ITEMS = 15;
+
+  function openCacheDb() {
+    return new Promise((resolve) => {
+      if (!window.indexedDB) return resolve(null);
+      try {
+        const req = indexedDB.open(CACHE_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+            db.createObjectStore(CACHE_STORE_NAME, { keyPath: 'fileId' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function readCache(fileId) {
+    const db = await openCacheDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(CACHE_STORE_NAME, 'readonly');
+        const req = tx.objectStore(CACHE_STORE_NAME).get(String(fileId));
+        req.onsuccess = () => {
+          const entry = req.result;
+          if (!entry || Date.now() - entry.savedAt > CACHE_TTL_MS) return resolve(null);
+          resolve(entry);
+        };
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function writeCache(fileId, batchesMap, total, allLoadedFlag) {
+    const db = await openCacheDb();
+    if (!db) return;
+    const entries = Array.from(batchesMap.entries());
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(CACHE_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(CACHE_STORE_NAME);
+        store.put({
+          fileId: String(fileId),
+          savedAt: Date.now(),
+          total,
+          allLoaded: allLoadedFlag,
+          batches: entries,
+        });
+        const allReq = store.getAllKeys();
+        allReq.onsuccess = () => {
+          const keys = allReq.result || [];
+          if (keys.length > CACHE_MAX_ITEMS) {
+            const metaReq = store.getAll();
+            metaReq.onsuccess = () => {
+              const sorted = (metaReq.result || []).sort((a, b) => a.savedAt - b.savedAt);
+              for (let i = 0; i < sorted.length - CACHE_MAX_ITEMS; i++) {
+                store.delete(sorted[i].fileId);
+              }
+            };
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+
+  async function deleteCache(fileId) {
+    const db = await openCacheDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(CACHE_STORE_NAME, 'readwrite');
+        tx.objectStore(CACHE_STORE_NAME).delete(String(fileId));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
 
   function collectCreatorIdentities(ownerId) {
     const miniprofiles = new Set();
@@ -439,6 +532,20 @@
     let allLoaded = false;
     let renderLimit = MAX_RENDERED_RESULTS;
 
+    function rebuildIndex() {
+      const seen = new Set();
+      const combined = [];
+      const keys = Array.from(batches.keys()).sort((a, b) => a - b);
+      for (const k of keys) {
+        for (const item of batches.get(k)) {
+          if (item.id && seen.has(item.id)) continue;
+          if (item.id) seen.add(item.id);
+          combined.push(item);
+        }
+      }
+      if (combined.length > 0) indexedComments = combined;
+    }
+
     function renderMatches() {
       const query = searchInput.value.trim();
       const queryLower = query.toLowerCase();
@@ -523,6 +630,7 @@
       if (allLoaded) {
         batches.clear();
         allLoaded = false;
+        await deleteCache(info.fileId);
       }
 
       let concurrency = MAX_CONCURRENCY;
@@ -535,20 +643,6 @@
         let sum = 0;
         for (const arr of batches.values()) sum += arr.length;
         return sum;
-      };
-
-      const rebuildIndex = () => {
-        const seen = new Set();
-        const combined = [];
-        const keys = Array.from(batches.keys()).sort((a, b) => a - b);
-        for (const k of keys) {
-          for (const item of batches.get(k)) {
-            if (item.id && seen.has(item.id)) continue;
-            if (item.id) seen.add(item.id);
-            combined.push(item);
-          }
-        }
-        if (combined.length > 0) indexedComments = combined;
       };
 
       try {
@@ -586,7 +680,7 @@
             }
             batches.set(start, items);
             const loadedSoFar = countFetched();
-            statusEl.textContent = `Loaded ${Math.min(loadedSoFar, knownTotal).toLocaleString()} of ${knownTotal.toLocaleString()} comments (${concurrency}x parallel)...`;
+            statusEl.textContent = `Loading ${Math.min(loadedSoFar, knownTotal).toLocaleString()} of ${knownTotal.toLocaleString()} comments...`;
             if (REQUEST_DELAY_MS > 0) await sleep(REQUEST_DELAY_MS);
           }
         }
@@ -599,26 +693,52 @@
 
         rebuildIndex();
         allLoaded = true;
-        loadBtn.textContent = `Reload All Comments (${indexedComments.length.toLocaleString()})`;
+        loadBtn.textContent = `Reload all (${indexedComments.length.toLocaleString()})`;
         renderLimit = MAX_RENDERED_RESULTS;
         renderMatches();
+        writeCache(info.fileId, batches, knownTotal, true);
       } catch (err) {
         rebuildIndex();
         const loadedSoFar = indexedComments.length;
         if (knownTotal && loadedSoFar < knownTotal) {
-          loadBtn.textContent = `Resume Loading (${loadedSoFar.toLocaleString()} / ${knownTotal.toLocaleString()})`;
+          loadBtn.textContent = `Resume (${loadedSoFar.toLocaleString()} / ${knownTotal.toLocaleString()})`;
+        }
+        if (batches.size > 0) {
+          writeCache(info.fileId, batches, knownTotal, false);
         }
         if (err.name === 'AbortError') {
-          statusEl.textContent = `Stopped. Indexed ${loadedSoFar.toLocaleString()} comments so far (click Resume to continue).`;
+          statusEl.textContent = `Stopped. ${loadedSoFar.toLocaleString()} comments saved (click Resume to continue).`;
           renderMatches();
         } else {
-          statusEl.textContent = `Error: ${err.message} (${loadedSoFar.toLocaleString()} indexed so far — click Resume to continue).`;
+          statusEl.textContent = `Error: ${err.message} (${loadedSoFar.toLocaleString()} saved — click Resume to continue).`;
           renderMatches();
         }
       } finally {
         abortController = null;
         loadBtn.disabled = false;
         stopBtn.style.display = 'none';
+      }
+    });
+
+    // Restore cached comments after a page refresh (up to 24 hours)
+    readCache(info.fileId).then((cached) => {
+      if (!cached || !Array.isArray(cached.batches) || cached.batches.length === 0) return;
+      if (abortController) return;
+      for (const [k, v] of cached.batches) {
+        batches.set(k, v);
+      }
+      if (cached.total && (!knownTotal || cached.total > knownTotal)) {
+        knownTotal = cached.total;
+      }
+      rebuildIndex();
+      const loadedSoFar = indexedComments.length;
+      if (cached.allLoaded && (!info.totalCount || loadedSoFar >= info.totalCount)) {
+        allLoaded = true;
+        loadBtn.textContent = `Reload all (${loadedSoFar.toLocaleString()})`;
+        statusEl.textContent = `Restored ${loadedSoFar.toLocaleString()} cached comments.`;
+      } else {
+        loadBtn.textContent = `Resume (${loadedSoFar.toLocaleString()} / ${(knownTotal || loadedSoFar).toLocaleString()})`;
+        statusEl.textContent = `Restored ${loadedSoFar.toLocaleString()} cached comments (click Resume to load the rest).`;
       }
     });
   }

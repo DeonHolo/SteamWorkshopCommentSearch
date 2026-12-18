@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Cache loaded comments (including partial progress after stopping) in the browser for up to 24 hours so refreshing the page restores them automatically without refetching.
+- Remove the internal `(4x parallel)` label from the loading status line.
+
 ## 1.2.1
 
 - Fix Author only matching only the comment author header and Steam profile ID instead of scanning comment body text, so quoting someone with `[author]` no longer produces false matches.
