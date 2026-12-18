@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.0.0
-// @description  Load and live-search all comments on any Steam Workshop item page (fetches up to 500 comments per request with keyword highlighting and author filtering).
+// @version      1.1.0
+// @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
 // @match        https://steamcommunity.com/workshop/filedetails/*
@@ -17,14 +17,15 @@
   'use strict';
 
   const BATCH_SIZE = 500;
-  const REQUEST_DELAY_MS = 350;
-  const MAX_RETRIES = 3;
+  const MAX_CONCURRENCY = 4;
+  const REQUEST_DELAY_MS = 100;
+  const MAX_RETRIES = 4;
+  const MAX_RENDERED_RESULTS = 500;
 
   function findCommentThreadInfo() {
     const threadEl = document.querySelector('[id^="commentthread_PublishedFile_Public_"][id$="_area"]');
     if (!threadEl) return null;
 
-    // ID format: commentthread_PublishedFile_Public_<ownerSteamId>_<publishedFileId>_area
     const match = threadEl.id.match(/^commentthread_PublishedFile_Public_(\d+)_(\d+)_area$/);
     if (!match) return null;
 
@@ -107,11 +108,11 @@
       #swcs-stop-btn:hover {
         background: #c23f3f;
       }
-      #swcs-clear-btn {
+      #swcs-clear-btn, #swcs-show-more-btn {
         background: #2a475e;
         color: #c6d4df;
       }
-      #swcs-clear-btn:hover {
+      #swcs-clear-btn:hover, #swcs-show-more-btn:hover {
         background: #3d6382;
         color: #ffffff;
       }
@@ -129,8 +130,9 @@
         font-size: 12px;
         color: #66c0f4;
       }
-      .swcs-hidden {
-        display: none !important;
+      #swcs-show-more-wrap {
+        text-align: center;
+        margin: 10px 0;
       }
       mark.swcs-hl {
         background: #f5c542;
@@ -146,7 +148,7 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function fetchBatch(endpoint, start, count, signal) {
+  async function fetchBatch(endpoint, start, count, signal, onRateLimit) {
     const body = new URLSearchParams({
       start: String(start),
       totalcount: '0',
@@ -169,7 +171,8 @@
       });
 
       if (res.status === 429) {
-        await sleep(1500 * attempt);
+        if (onRateLimit) onRateLimit();
+        await sleep(1200 * attempt);
         continue;
       }
       if (!res.ok) {
@@ -182,16 +185,6 @@
 
   function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function clearHighlights(container) {
-    const marks = container.querySelectorAll('mark.swcs-hl');
-    marks.forEach((mark) => {
-      const parent = mark.parentNode;
-      if (!parent) return;
-      parent.replaceChild(document.createTextNode(mark.textContent), mark);
-      parent.normalize();
-    });
   }
 
   function highlightMatches(root, query) {
@@ -230,6 +223,28 @@
     }
   }
 
+  function parseCommentsHtml(html) {
+    const temp = document.createElement('div');
+    temp.innerHTML = html;
+    const items = [];
+    temp.querySelectorAll('.commentthread_comment').forEach((el) => {
+      const textEl = el.querySelector('.commentthread_comment_text');
+      const authorEl = el.querySelector('.commentthread_comment_author');
+      const text = textEl ? textEl.textContent : '';
+      const author = authorEl ? authorEl.textContent : '';
+      const isAuthor =
+        !!el.querySelector('.commentthread_author_badge, .commentthread_author_link .author_badge') ||
+        (el.textContent || '').includes('[author]');
+      items.push({
+        id: el.id || '',
+        html: el.outerHTML,
+        haystack: (text + ' ' + author).toLowerCase(),
+        isAuthor,
+      });
+    });
+    return items;
+  }
+
   function init() {
     const info = findCommentThreadInfo();
     if (!info) return;
@@ -259,63 +274,77 @@
     const statusEl = bar.querySelector('#swcs-status');
 
     let abortController = null;
+    let indexedComments = parseCommentsHtml(info.postsContainer.innerHTML);
     let allLoaded = false;
+    let renderLimit = MAX_RENDERED_RESULTS;
 
-    function applyFilter() {
+    function renderMatches() {
       const query = searchInput.value.trim();
       const queryLower = query.toLowerCase();
       const authorOnly = authorOnlyCheckbox.checked;
-      const comments = info.postsContainer.querySelectorAll('.commentthread_comment');
 
-      clearHighlights(info.postsContainer);
+      const matches = [];
+      for (let i = 0; i < indexedComments.length; i++) {
+        const item = indexedComments[i];
+        if (authorOnly && !item.isAuthor) continue;
+        if (queryLower && !item.haystack.includes(queryLower)) continue;
+        matches.push(item);
+      }
 
-      let shown = 0;
-      comments.forEach((el) => {
-        const isAuthor = !!el.querySelector('.commentthread_author_badge, .commentthread_author_link .author_badge') ||
-          (el.textContent || '').includes('[author]');
-        if (authorOnly && !isAuthor) {
-          el.classList.add('swcs-hidden');
-          return;
-        }
+      const slice = matches.slice(0, renderLimit);
+      const html = slice.map((m) => m.html).join('');
+      info.postsContainer.innerHTML = html;
 
-        if (!queryLower) {
-          el.classList.remove('swcs-hidden');
-          shown++;
-          return;
-        }
+      if (query) {
+        info.postsContainer.querySelectorAll('.commentthread_comment_text').forEach((el) => {
+          highlightMatches(el, query);
+        });
+      }
 
-        const textEl = el.querySelector('.commentthread_comment_text');
-        const authorEl = el.querySelector('.commentthread_comment_author');
-        const haystack = ((textEl ? textEl.textContent : '') + ' ' + (authorEl ? authorEl.textContent : '')).toLowerCase();
+      const existingMore = document.getElementById('swcs-show-more-wrap');
+      if (existingMore) existingMore.remove();
 
-        if (haystack.includes(queryLower)) {
-          el.classList.remove('swcs-hidden');
-          if (textEl) highlightMatches(textEl, query);
-          shown++;
-        } else {
-          el.classList.add('swcs-hidden');
-        }
-      });
+      if (matches.length > renderLimit) {
+        const wrap = document.createElement('div');
+        wrap.id = 'swcs-show-more-wrap';
+        const btn = document.createElement('button');
+        btn.id = 'swcs-show-more-btn';
+        btn.type = 'button';
+        btn.textContent = `Show more (${slice.length.toLocaleString()} / ${matches.length.toLocaleString()} shown)`;
+        btn.addEventListener('click', () => {
+          renderLimit += MAX_RENDERED_RESULTS;
+          renderMatches();
+        });
+        wrap.appendChild(btn);
+        info.postsContainer.parentNode.insertBefore(wrap, info.postsContainer.nextSibling);
+      }
 
       if (query || authorOnly) {
-        statusEl.textContent = `Showing ${shown.toLocaleString()} of ${comments.length.toLocaleString()} loaded comments.`;
+        const suffix = matches.length > renderLimit ? ` (showing first ${renderLimit.toLocaleString()})` : '';
+        statusEl.textContent = `Found ${matches.length.toLocaleString()} matches out of ${indexedComments.length.toLocaleString()} loaded comments${suffix}.`;
       } else if (allLoaded) {
-        statusEl.textContent = `All ${comments.length.toLocaleString()} comments loaded.`;
+        const suffix = matches.length > renderLimit ? ` (showing first ${renderLimit.toLocaleString()} to keep page fast)` : '';
+        statusEl.textContent = `All ${indexedComments.length.toLocaleString()} comments loaded & indexed${suffix}.`;
       } else {
-        statusEl.textContent = `${comments.length.toLocaleString()} comments currently loaded.`;
+        statusEl.textContent = `${indexedComments.length.toLocaleString()} comments currently loaded.`;
       }
     }
 
     let debounceTimer = null;
     searchInput.addEventListener('input', () => {
+      renderLimit = MAX_RENDERED_RESULTS;
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(applyFilter, 120);
+      debounceTimer = setTimeout(renderMatches, 120);
     });
-    authorOnlyCheckbox.addEventListener('change', applyFilter);
+    authorOnlyCheckbox.addEventListener('change', () => {
+      renderLimit = MAX_RENDERED_RESULTS;
+      renderMatches();
+    });
     clearBtn.addEventListener('click', () => {
       searchInput.value = '';
       authorOnlyCheckbox.checked = false;
-      applyFilter();
+      renderLimit = MAX_RENDERED_RESULTS;
+      renderMatches();
       searchInput.focus();
     });
 
@@ -329,58 +358,85 @@
       loadBtn.disabled = true;
       stopBtn.style.display = 'inline-block';
 
-      const seenIds = new Set();
-      const fragment = document.createDocumentFragment();
-      let start = 0;
       let total = info.totalCount || 0;
-      let loaded = 0;
+      let concurrency = MAX_CONCURRENCY;
+      const batches = new Map();
+      let fetchedCount = 0;
+
+      const onRateLimit = () => {
+        if (concurrency > 1) concurrency = Math.max(1, concurrency - 1);
+      };
+
+      const rebuildIndex = () => {
+        const seen = new Set();
+        const combined = [];
+        const keys = Array.from(batches.keys()).sort((a, b) => a - b);
+        for (const k of keys) {
+          for (const item of batches.get(k)) {
+            if (item.id && seen.has(item.id)) continue;
+            if (item.id) seen.add(item.id);
+            combined.push(item);
+          }
+        }
+        if (combined.length > 0) indexedComments = combined;
+      };
 
       try {
-        while (true) {
-          statusEl.textContent = `Fetching comments ${start + 1}–${start + BATCH_SIZE}${total ? ` of ${total.toLocaleString()}` : ''}...`;
-          const data = await fetchBatch(info.endpoint, start, BATCH_SIZE, abortController.signal);
+        // Fetch first batch to confirm exact total_count
+        statusEl.textContent = `Fetching comments 1–${BATCH_SIZE}${total ? ` of ${total.toLocaleString()}` : ''}...`;
+        const firstData = await fetchBatch(info.endpoint, 0, BATCH_SIZE, abortController.signal, onRateLimit);
+        if (firstData.total_count) total = parseInt(firstData.total_count, 10) || total;
+        const firstItems = firstData.comments_html ? parseCommentsHtml(firstData.comments_html) : [];
+        batches.set(0, firstItems);
+        fetchedCount += firstItems.length;
 
-          if (data.total_count) {
-            total = parseInt(data.total_count, 10) || total;
-          }
-          if (!data.comments_html || !data.comments_html.trim()) {
-            break;
-          }
-
-          const temp = document.createElement('div');
-          temp.innerHTML = data.comments_html;
-          const batchComments = temp.querySelectorAll('.commentthread_comment');
-          if (batchComments.length === 0) break;
-
-          batchComments.forEach((node) => {
-            if (node.id && seenIds.has(node.id)) return;
-            if (node.id) seenIds.add(node.id);
-            fragment.appendChild(node);
-            loaded++;
-          });
-
-          start += batchComments.length;
-          if (total && start >= total) break;
-          if (batchComments.length < BATCH_SIZE) break;
-
-          await sleep(REQUEST_DELAY_MS);
+        // Queue remaining offsets
+        const offsets = [];
+        for (let start = BATCH_SIZE; start < total; start += BATCH_SIZE) {
+          offsets.push(start);
         }
 
-        info.postsContainer.innerHTML = '';
-        info.postsContainer.appendChild(fragment);
-        allLoaded = true;
-        statusEl.textContent = `Loaded all ${loaded.toLocaleString()} comments!`;
-        applyFilter();
-      } catch (err) {
-        if (err.name === 'AbortError') {
-          if (loaded > 0) {
-            info.postsContainer.innerHTML = '';
-            info.postsContainer.appendChild(fragment);
+        let cursor = 0;
+        let stopEarly = firstItems.length < BATCH_SIZE;
+
+        async function worker() {
+          while (!stopEarly && cursor < offsets.length && !abortController.signal.aborted) {
+            const start = offsets[cursor++];
+            const data = await fetchBatch(info.endpoint, start, BATCH_SIZE, abortController.signal, onRateLimit);
+            if (!data.comments_html || !data.comments_html.trim()) {
+              stopEarly = true;
+              break;
+            }
+            const items = parseCommentsHtml(data.comments_html);
+            if (items.length === 0) {
+              stopEarly = true;
+              break;
+            }
+            batches.set(start, items);
+            fetchedCount += items.length;
+            statusEl.textContent = `Loaded ${Math.min(fetchedCount, total).toLocaleString()} of ${total.toLocaleString()} comments (${concurrency}x parallel)...`;
+            if (REQUEST_DELAY_MS > 0) await sleep(REQUEST_DELAY_MS);
           }
-          statusEl.textContent = `Stopped. Loaded ${loaded.toLocaleString()} comments so far.`;
-          applyFilter();
+        }
+
+        const workers = [];
+        for (let i = 0; i < Math.min(concurrency, offsets.length); i++) {
+          workers.push(worker());
+        }
+        await Promise.all(workers);
+
+        rebuildIndex();
+        allLoaded = true;
+        renderLimit = MAX_RENDERED_RESULTS;
+        renderMatches();
+      } catch (err) {
+        rebuildIndex();
+        if (err.name === 'AbortError') {
+          statusEl.textContent = `Stopped. Indexed ${indexedComments.length.toLocaleString()} comments so far.`;
+          renderMatches();
         } else {
-          statusEl.textContent = `Error: ${err.message}`;
+          statusEl.textContent = `Error: ${err.message} (${indexedComments.length.toLocaleString()} indexed so far).`;
+          renderMatches();
         }
       } finally {
         abortController = null;

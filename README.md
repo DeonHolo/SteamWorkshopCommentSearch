@@ -11,7 +11,9 @@ A lightweight Tampermonkey / Violentmonkey userscript that lets you **load and l
 
 ## Installation
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Open [`steam-workshop-comment-search.user.js`](steam-workshop-comment-search.user.js) (Raw) and click **Install**.
+2. Install from either:
+   - **GreasyFork:** [Steam Workshop Comment Search on GreasyFork](https://greasyfork.org/en/scripts/611603-steam-workshop-comment-search)
+   - **GitHub (Raw):** [`steam-workshop-comment-search.user.js`](https://raw.githubusercontent.com/DeonHolo/SteamWorkshopCommentSearch/main/steam-workshop-comment-search.user.js)
 3. Visit any Steam Workshop item page (`steamcommunity.com/sharedfiles/filedetails/?id=...`) and use the **Load All Comments** & search bar right above the comment section.
 
 ## License
