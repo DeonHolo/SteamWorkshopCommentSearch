@@ -13,6 +13,13 @@
 4. Post the update manually on GreasyFork (`Post a new version`) by pasting the updated `steam-workshop-comment-search.user.js` code and entering the changelog note in the History/changelog box.
 
 ### Public Changelog & GreasyFork History Style
-- Public changelogs use **version-only headings with no dates**.
+- Follow `CHANGELOG.md` and `GREASYFORK_CHANGELOG.md` (same format as `1337xSteamHoverPreview`).
+- Public changelogs use **version-only headings with no dates** (`## 1.2.0`), followed by a blank line and `- ` Markdown bullets.
 - Describe **user-visible changes since the previous public release**; omit internal iterations and already-public features.
-- Keep GreasyFork History entries as short, direct plain sentences with no bullet prefixes or labels (e.g., `Fetch comments in parallel, render matches in batches of 500, and resume from where you left off after stopping.`).
+- Each bullet is a plain imperative sentence (no bold lead-in labels or category prefixes). Example:
+  ```markdown
+  ## 1.2.0
+
+  - Match the native Steam Workshop comment header, inherited font, and dark recessed checkbox style instead of custom colors and browser defaults.
+  - Clone the comment speech-bubble icon directly from the Steam Workshop page header.
+  ```

@@ -1,0 +1,13 @@
+# Changelog
+
+## 1.2.0
+
+- Match the native Steam Workshop comment header, inherited font, and dark recessed checkbox style instead of custom colors and browser defaults.
+- Clone the comment speech-bubble icon directly from the Steam Workshop page header.
+- Restyle the search box, buttons, and keyword highlights to match Steam's comment input and subtle blue/slate controls.
+
+## 1.1.0
+
+- Fetch comments in parallel in batches of 500 with automatic throttling on rate limits.
+- Index loaded comments in memory and render 500 matches at a time with a Show more button so large threads stay responsive.
+- Resume loading from already-fetched batches after stopping instead of starting over from the top.
