@@ -1,5 +1,5 @@
-## 1.2.0
+## 1.2.1
 
-- Match the native Steam Workshop comment header, inherited font, and dark recessed checkbox style instead of custom colors and browser defaults.
-- Clone the comment speech-bubble icon directly from the Steam Workshop page header.
-- Restyle the search box, buttons, and keyword highlights to match Steam's comment input and subtle blue/slate controls.
+- Fix Author only matching only the comment author header and Steam profile ID instead of scanning comment body text, so quoting someone with `[author]` no longer produces false matches.
+- Support multi-author Workshop items by reading all listed creators from the Created By sidebar (including when Steam omits the inline `[author]` badge).
+- Preserve Steam's thread `extended_data` during batch requests so native author badges stay intact in loaded comments.

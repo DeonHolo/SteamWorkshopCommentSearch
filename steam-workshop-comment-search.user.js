@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Workshop Comment Search
 // @namespace    https://github.com/DeonHolo/SteamWorkshopCommentSearch
-// @version      1.2.0
+// @version      1.2.1
 // @description  Load and live-search all comments on any Steam Workshop item page with parallel batch fetching, keyword highlighting, and author filtering.
 // @author       DeonHolo
 // @match        https://steamcommunity.com/sharedfiles/filedetails/*
@@ -22,6 +22,34 @@
   const MAX_RETRIES = 4;
   const MAX_RENDERED_RESULTS = 500;
 
+  function collectCreatorIdentities(ownerId) {
+    const miniprofiles = new Set();
+    const profileUrls = new Set();
+    if (ownerId) {
+      profileUrls.add(`https://steamcommunity.com/profiles/${ownerId}`);
+      // Convert 64-bit SteamID to 32-bit account/miniprofile ID when valid
+      try {
+        const id64 = BigInt(ownerId);
+        const base = BigInt('76561197960265728');
+        if (id64 > base) miniprofiles.add(String(id64 - base));
+      } catch (_) {}
+    }
+
+    document.querySelectorAll('.creatorsBlock .friendBlock, .rightDetailsBlock .friendBlock').forEach((block) => {
+      const mp = block.getAttribute('data-miniprofile');
+      if (mp) miniprofiles.add(String(mp).trim());
+      const link = block.querySelector('a.friendBlockLinkOverlay, a[href*="/profiles/"], a[href*="/id/"]');
+      if (link && link.href) {
+        const norm = link.href.replace(/\/+$/, '').toLowerCase();
+        profileUrls.add(norm);
+        const mp2 = link.getAttribute('data-miniprofile');
+        if (mp2) miniprofiles.add(String(mp2).trim());
+      }
+    });
+
+    return { miniprofiles, profileUrls };
+  }
+
   function findCommentThreadInfo() {
     const threadEl = document.querySelector('[id^="commentthread_PublishedFile_Public_"][id$="_area"]');
     if (!threadEl) return null;
@@ -31,11 +59,20 @@
 
     const ownerId = match[1];
     const fileId = match[2];
-    const postsContainer = document.getElementById(`commentthread_PublishedFile_Public_${ownerId}_${fileId}_posts`);
+    const threadKey = `PublishedFile_Public_${ownerId}_${fileId}`;
+    const postsContainer = document.getElementById(`commentthread_${threadKey}_posts`);
     if (!postsContainer) return null;
 
-    const totalEl = document.getElementById(`commentthread_PublishedFile_Public_${ownerId}_${fileId}_totalcount`);
+    const totalEl = document.getElementById(`commentthread_${threadKey}_totalcount`);
     const totalCount = totalEl ? parseInt(totalEl.textContent.replace(/[^\d]/g, ''), 10) || 0 : 0;
+
+    let extendedData = '';
+    try {
+      const threadObj = window.g_rgCommentThreads && window.g_rgCommentThreads[threadKey];
+      if (threadObj && threadObj.m_rgCommentData && threadObj.m_rgCommentData.extended_data) {
+        extendedData = threadObj.m_rgCommentData.extended_data;
+      }
+    } catch (_) {}
 
     return {
       threadEl,
@@ -43,6 +80,8 @@
       ownerId,
       fileId,
       totalCount,
+      extendedData,
+      creators: collectCreatorIdentities(ownerId),
       endpoint: `/comment/PublishedFile_Public/render/${ownerId}/${fileId}/`,
     };
   }
@@ -229,13 +268,13 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function fetchBatch(endpoint, start, count, signal, onRateLimit) {
+  async function fetchBatch(endpoint, start, count, extendedData, signal, onRateLimit) {
     const body = new URLSearchParams({
       start: String(start),
       totalcount: '0',
       count: String(count),
       sessionid: window.g_sessionID || '',
-      extended_data: '',
+      extended_data: extendedData || '',
       feature2: '-1',
     });
 
@@ -304,7 +343,7 @@
     }
   }
 
-  function parseCommentsHtml(html) {
+  function parseCommentsHtml(html, creators) {
     const temp = document.createElement('div');
     temp.innerHTML = html;
     const items = [];
@@ -313,9 +352,33 @@
       const authorEl = el.querySelector('.commentthread_comment_author');
       const text = textEl ? textEl.textContent : '';
       const author = authorEl ? authorEl.textContent : '';
-      const isAuthor =
-        !!el.querySelector('.commentthread_author_badge, .commentthread_author_link .author_badge') ||
-        (el.textContent || '').includes('[author]');
+
+      // Check ONLY the author header / avatar (never the comment body)
+      let isAuthor = false;
+      if (authorEl) {
+        if (authorEl.querySelector('.commentthread_author_badge, .author_badge, .commentthread_author_link .author_badge')) {
+          isAuthor = true;
+        }
+        const authorLink = authorEl.querySelector('a.commentthread_author_link, a[href*="/profiles/"], a[href*="/id/"]');
+        if (!isAuthor && authorLink && creators) {
+          const mp = authorLink.getAttribute('data-miniprofile');
+          if (mp && creators.miniprofiles.has(String(mp).trim())) isAuthor = true;
+          if (!isAuthor && authorLink.href) {
+            const norm = authorLink.href.replace(/\/+$/, '').toLowerCase();
+            if (creators.profileUrls.has(norm)) isAuthor = true;
+          }
+        }
+        // Check [author] ONLY inside the author header line, excluding quoted text
+        if (!isAuthor && /\[author\]/i.test(author)) {
+          isAuthor = true;
+        }
+      }
+      if (!isAuthor && creators) {
+        const avatarEl = el.querySelector('.commentthread_comment_avatar [data-miniprofile]');
+        const mp = avatarEl && avatarEl.getAttribute('data-miniprofile');
+        if (mp && creators.miniprofiles.has(String(mp).trim())) isAuthor = true;
+      }
+
       items.push({
         id: el.id || '',
         html: el.outerHTML,
@@ -370,7 +433,7 @@
     const statusEl = bar.querySelector('#swcs-status');
 
     let abortController = null;
-    let indexedComments = parseCommentsHtml(info.postsContainer.innerHTML);
+    let indexedComments = parseCommentsHtml(info.postsContainer.innerHTML, info.creators);
     const batches = new Map();
     let knownTotal = info.totalCount || 0;
     let allLoaded = false;
@@ -493,9 +556,9 @@
         let stopEarly = false;
         if (!batches.has(0)) {
           statusEl.textContent = `Fetching comments 1–${BATCH_SIZE}${knownTotal ? ` of ${knownTotal.toLocaleString()}` : ''}...`;
-          const firstData = await fetchBatch(info.endpoint, 0, BATCH_SIZE, abortController.signal, onRateLimit);
+          const firstData = await fetchBatch(info.endpoint, 0, BATCH_SIZE, info.extendedData, abortController.signal, onRateLimit);
           if (firstData.total_count) knownTotal = parseInt(firstData.total_count, 10) || knownTotal;
-          const firstItems = firstData.comments_html ? parseCommentsHtml(firstData.comments_html) : [];
+          const firstItems = firstData.comments_html ? parseCommentsHtml(firstData.comments_html, info.creators) : [];
           batches.set(0, firstItems);
           stopEarly = firstItems.length < BATCH_SIZE;
         }
@@ -511,12 +574,12 @@
         async function worker() {
           while (!stopEarly && cursor < offsets.length && !abortController.signal.aborted) {
             const start = offsets[cursor++];
-            const data = await fetchBatch(info.endpoint, start, BATCH_SIZE, abortController.signal, onRateLimit);
+            const data = await fetchBatch(info.endpoint, start, BATCH_SIZE, info.extendedData, abortController.signal, onRateLimit);
             if (!data.comments_html || !data.comments_html.trim()) {
               stopEarly = true;
               break;
             }
-            const items = parseCommentsHtml(data.comments_html);
+            const items = parseCommentsHtml(data.comments_html, info.creators);
             if (items.length === 0) {
               stopEarly = true;
               break;
